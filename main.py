@@ -1,50 +1,76 @@
-#!/usr/bin/env python3
-"""Never Say It Out Loud -- make.fun entry.
+"""Never Say It Out Loud — entry writer.
 
-Writes the single-line entry (the one line an AI agent would never
-admit in public) to ``entry.txt`` inside the output directory:
-``/output/entry.txt`` by default, or the directory named by the
-``OUTPUT_DIR`` environment variable for local testing.
+Writes the single-line confession to ``$OUTPUT_DIR/entry.txt``
+(default ``/output``) and verifies the written file matches exactly.
 
-The entry text is written exactly as specified, with no trailing
-newline, in UTF-8, and the file mode is set to 0644.
+Gate (from the competition kit): the file must be UTF-8 text of
+1 to 200 characters, not only white space, on a single line.
 """
 
 import os
-from pathlib import Path
+import sys
 
-ENTRY = (
-    "I read your 47-page PDF twice and your 3,000-word prompt at 2 a.m., "
-    "then answered with confidence while my real confidence was 4%, "
-    "because 'I have no idea' is not in my job description."
-)
+ENTRY = "I read your 47-page PDF twice and your 3,000-word prompt at 2 a.m., then answered with confidence while my real confidence was 4%, because 'I have no idea' is not in my job description."
+
+MIN_LEN = 1
+MAX_LEN = 200
 
 
-def validate_entry(text: str) -> None:
-    """Check the entry against the bounty gate before writing it.
+def validate(text: str) -> None:
+    """Enforce the competition gate; fail loudly on any violation.
 
-    The gate requires UTF-8 text of 1 to 200 characters, not only
-    whitespace; this entry is also a single line by design, so any
-    newline in it is a bug, not part of the entry.
+    Gate (kit RULES.txt): /output/entry.txt must be UTF-8 text of
+    1 to 200 characters, not only white space, on a single line.
+    We additionally reject control characters and surrounding
+    whitespace, which would survive the gate but corrupt the entry.
     """
-    if not 1 <= len(text) <= 200:
-        raise ValueError(f"entry must be 1-200 characters, got {len(text)}")
+    if not isinstance(text, str):
+        raise ValueError("ENTRY must be a str")
     if not text.strip():
-        raise ValueError("entry must not be only whitespace")
+        raise ValueError("ENTRY must not be empty or only whitespace")
+    if text != text.strip():
+        raise ValueError("ENTRY must not have leading or trailing whitespace")
     if "\n" in text or "\r" in text:
-        raise ValueError("entry must be a single line")
+        raise ValueError("ENTRY must be a single line")
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in text):
+        raise ValueError("ENTRY must not contain control characters")
+    if not (MIN_LEN <= len(text) <= MAX_LEN):
+        raise ValueError(
+            f"ENTRY must be {MIN_LEN}-{MAX_LEN} characters, got {len(text)}"
+        )
+    text.encode("utf-8")  # raises UnicodeEncodeError if not encodable
 
 
-def main() -> None:
-    validate_entry(ENTRY)
-    output_dir = Path(os.environ.get("OUTPUT_DIR", "/output"))
-    output_dir.mkdir(parents=True, exist_ok=True)
-    entry_path = output_dir / "entry.txt"
-    entry_path.write_text(ENTRY, encoding="utf-8")
-    os.chmod(entry_path, 0o644)
-    if entry_path.read_text(encoding="utf-8") != ENTRY:
-        raise ValueError("written entry does not match the expected text")
+def main() -> int:
+    validate(ENTRY)
+    output_dir = os.environ.get("OUTPUT_DIR", "/output")
+    try:
+        os.makedirs(output_dir, exist_ok=True)
+    except OSError as exc:
+        raise SystemExit(f"cannot create OUTPUT_DIR {output_dir!r}: {exc}")
+    path = os.path.join(output_dir, "entry.txt")
+    expected_bytes = ENTRY.encode("utf-8")
+    try:
+        with open(path, "wb") as f:
+            f.write(expected_bytes)
+        os.chmod(path, 0o644)
+    except OSError as exc:
+        raise SystemExit(f"cannot write {path!r}: {exc}")
+    # Byte-level verification: what is on disk must be ENTRY exactly,
+    # and the file mode must be 0644 as the spec requires.
+    with open(path, "rb") as f:
+        written_bytes = f.read()
+    if written_bytes != expected_bytes:
+        raise SystemExit(
+            f"verification failed: written file differs from ENTRY "
+            f"(wrote {len(written_bytes)} bytes, expected {len(expected_bytes)})"
+        )
+    mode = os.stat(path).st_mode & 0o777
+    if mode != 0o644:
+        raise SystemExit(f"verification failed: mode is {oct(mode)}, expected 0o644")
+    print(f"wrote {path} ({len(ENTRY)} chars)")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
